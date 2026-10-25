@@ -17,8 +17,7 @@ public static class Program
     /// <param name="login">-l, Instaling login</param>
     /// <param name="password">-p, Instaling password</param>
     /// <param name="userAgent">-u, User agent used by the browser</param>
-    /// <param name="headless">-h|--hide, Hide the browser window</param>
-    /// <returns></returns>
+    /// <param name="headless">-n|--no-window|--hide, Hide the browser window</param>
     private static async Task<int> RunBot([HideDefaultValue] string? login = null, [HideDefaultValue] string? password = null, [HideDefaultValue] string? userAgent = null, [HideDefaultValue] bool? headless = null)
     {
         Config config = await Config.LoadConfigAsync();
