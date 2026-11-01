@@ -1,12 +1,12 @@
 ﻿using Microsoft.Playwright;
+using System.Diagnostics;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace InstalingBot;
 
-public sealed class InstalingBotCamoufox : IAsyncDisposable
+public sealed partial class InstalingBotCamoufox : IAsyncDisposable
 {
-    private static readonly string _camoufoxPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "camoufox", "camoufox", "Cache");
-    private static readonly string _camoufoxConfigPath = Path.Combine(_camoufoxPath, "config.json");
     private bool _disposed;
     private const string _baseUrl = "https://instaling.pl";
     private static readonly string _loginUrl = $"{_baseUrl}/teacher.php?page=login";
@@ -26,15 +26,31 @@ public sealed class InstalingBotCamoufox : IAsyncDisposable
         _config = config;
         _db = database;
     }
+
+    [GeneratedRegex("(\r\n|\n|\r)luka(\r\n|\n|\r)")] private static partial Regex LukaRegex();
     public static async Task<string?> GetExecutablePathAsync()
     {
-        if (!File.Exists(_camoufoxConfigPath))
+#pragma warning disable S4036
+        Process? camoufoxPathProcess = Process.Start(new ProcessStartInfo("camoufox", "path") { RedirectStandardOutput = true, CreateNoWindow = true });
+#pragma warning restore S4036
+
+        if (camoufoxPathProcess is null)
+        {
+            await Console.Error.WriteLineAsync("Camoufox command not found.");
+            return null;
+        }
+
+        string camoufoxPath = (await camoufoxPathProcess.StandardOutput.ReadToEndAsync()).TrimEnd();
+
+        string camoufoxConfigPath = Path.Combine(camoufoxPath, "config.json");
+
+        if (!File.Exists(camoufoxConfigPath))
         {
             await Console.Error.WriteLineAsync("Camoufox config not found.");
             return null;
         }
 
-        await using FileStream fs = File.OpenRead(_camoufoxConfigPath);
+        await using FileStream fs = File.OpenRead(camoufoxConfigPath);
 
         if (await JsonNode.ParseAsync(fs) is not JsonNode camoufoxConfig)
         {
@@ -48,7 +64,7 @@ public sealed class InstalingBotCamoufox : IAsyncDisposable
             return null;
         }
 
-        return Path.GetFullPath(Path.Combine(_camoufoxPath, browserPath, "camoufox.exe"));
+        return Path.GetFullPath(Path.Combine(camoufoxPath, browserPath, OperatingSystem.IsWindows() ? "camoufox.exe" : "camoufox"));
     }
     public static async Task<InstalingBotCamoufox?> CreateAsync(Config config)
     {
@@ -100,7 +116,27 @@ public sealed class InstalingBotCamoufox : IAsyncDisposable
 
         await _page.Locator("a[class='btn btn-instaling btn-start-session']").ClickAsync(); //Click start session
 
-        await _page.Locator("div#start_session_button button").ClickAsync(); //Confirm starting session
+        //Confirm starting/continuing session
+
+#pragma warning disable RCS1075
+        try
+        {
+            await _page.Locator("div#start_session_button button").ClickAsync(new() { Timeout = 5000 });
+        }
+        catch (Exception)
+        {
+            //This or the next will throw
+        }
+
+        try
+        {
+            await _page.Locator("div#continue_session_button .btn-start-session").ClickAsync(new() { Timeout = 5000 });
+        }
+        catch (Exception)
+        {
+            //This or the previous will throw
+        }
+#pragma warning restore RCS1075 // Avoid empty catch clause that catches System.Exception
 
         byte wordCount = 0;
 
@@ -122,6 +158,8 @@ public sealed class InstalingBotCamoufox : IAsyncDisposable
             await Task.Delay(100);
             string word = await _page.Locator("div[id='question_translation']").InnerTextAsync();
             string example = await _page.Locator("div[id='question_usage']").InnerTextAsync();
+
+            example = LukaRegex().Replace(example, "");
 
             Translation? translation = await _db.GetAsync(word, example);
 
@@ -173,10 +211,4 @@ public sealed class InstalingBotCamoufox : IAsyncDisposable
 
         GC.SuppressFinalize(this);
     }
-}
-[Flags] public enum LoopResults : byte
-{
-    None = 0,
-    Next = 1,
-    Success = 2,
 }
