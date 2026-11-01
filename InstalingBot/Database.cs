@@ -1,26 +1,37 @@
 ﻿using Microsoft.Data.Sqlite;
+using System.Data;
 
 namespace InstalingBot;
 
 public sealed class Database : IAsyncDisposable
 {
     private bool _disposed;
-    public SqliteConnection? Connection { get; set; }
+    public SqliteConnection Connection { get; set; }
+    public List<Translation> Translations { get; set; }
 
-    private Database() { }
+    private Database(SqliteConnection connection, List<Translation> translations)
+    {
+        Connection = connection;
+        Translations = translations;
+    }
 
     public static async Task<Database> OpenAsync(CancellationToken cancellationToken = default)
     {
-        Database db = new()
-        {
-            Connection = new("Data Source=translations.db")
-        };
+        const string dbFileName = "translations.db";
 
-        await db.Connection.OpenAsync(cancellationToken);
+        string dbDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cache", "instaling-bot");
 
-        await using SqliteCommand command = db.Connection.CreateCommand();
+        _ = Directory.CreateDirectory(dbDir);
 
-        command.CommandText = @"CREATE TABLE IF NOT EXISTS Translations
+        string dbPath = Path.Combine(dbDir, dbFileName);
+
+        SqliteConnection connection = new($"Data Source={dbPath}");
+
+        await connection.OpenAsync(cancellationToken);
+
+        await using SqliteCommand createCommand = connection.CreateCommand();
+
+        createCommand.CommandText = @"CREATE TABLE IF NOT EXISTS Translations
         (
             Id INTEGER PRIMARY KEY AUTOINCREMENT,
             Word TEXT,
@@ -28,13 +39,26 @@ public sealed class Database : IAsyncDisposable
             Translated TEXT
         );";
 
-        _ = await command.ExecuteNonQueryAsync(cancellationToken);
+        _ = await createCommand.ExecuteNonQueryAsync(cancellationToken);
 
-        return db;
+        await using SqliteCommand selectCommand = connection.CreateCommand();
+
+        selectCommand.CommandText = "SELECT * FROM Translations";
+
+        await using SqliteDataReader reader = await selectCommand.ExecuteReaderAsync(cancellationToken);
+
+        List<Translation> translations = [];
+
+        while (await reader.ReadAsync(cancellationToken))
+            translations.Add(new(reader.GetString(1), reader.GetString(2), reader.GetString(3)));
+
+        return new(connection, translations);
     }
     public async Task AddAsync(Translation translation)
     {
-        if (Connection is null)
+        Translations.Add(translation);
+
+        if (Connection.State is not ConnectionState.Open)
             return;
 
         await using SqliteCommand command = Connection.CreateCommand();
@@ -47,22 +71,7 @@ public sealed class Database : IAsyncDisposable
 
         _ = await command.ExecuteNonQueryAsync();
     }
-    public async Task<Translation?> GetAsync(string word, string example)
-    {
-        if (Connection is null)
-            return null;
-
-        await using SqliteCommand command = Connection.CreateCommand();
-
-        command.CommandText = "SELECT * FROM Translations WHERE Word = @word AND Example = @example LIMIT 1;";
-
-        _ = command.Parameters.AddWithValue("@word", word);
-        _ = command.Parameters.AddWithValue("@example", example);
-
-        await using SqliteDataReader reader = await command.ExecuteReaderAsync();
-
-        return await reader.ReadAsync() ? new(reader.GetString(1), reader.GetString(2), reader.GetString(3)) : null;
-    }
+    public async Task<Translation?> GetAsync(string word, string example) => Translations.FirstOrDefault(t => t.Word == word && t.Example == example);
 
     public async ValueTask DisposeAsync()
     {
