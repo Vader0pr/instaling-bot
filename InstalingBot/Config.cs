@@ -11,7 +11,7 @@ public sealed class Config
     public string Password { get; set; } = string.Empty;
     public string UserAgent { get; set; } = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:157.0) Gecko/20100101 Firefox/157.0";
     public bool Headless { get; set; }
-    public bool Interactive { get; set; } = true;
+    public bool Animated { get; set; } = true;
 
 #pragma warning disable S3963
     static Config()
