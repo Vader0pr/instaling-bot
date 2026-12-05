@@ -5,12 +5,12 @@
 ### Windows
 - Python
 - Camoufox
-- .NET 10 Runtime
+- .NET 11 Runtime
 
 ### Linux
 - Python
 - Camoufox
-- .NET 10 Runtime
+- .NET 11 Runtime
 - GTK3
 - alsa-lib
 
@@ -20,7 +20,7 @@
 
 ```powershell
 winget install --id Python.Python.3.14
-winget install --id Microsoft.DotNet.Runtime.10
+winget install --id Microsoft.DotNet.Runtime.11
 ```
 
 Camoufox installation:
@@ -41,7 +41,7 @@ camoufox fetch
 #### Arch linux
 
 ```bash
-sudo pacman -Syu python dotnet-runtime-10.0 alsa-lib gtk3
+paru -Syu python dotnet-runtime-bin alsa-lib gtk3
 ```
 
 Camoufox installation:
