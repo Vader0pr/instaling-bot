@@ -1,4 +1,5 @@
-﻿using Microsoft.Playwright;
+﻿using InstalingBot.Enums;
+using Microsoft.Playwright;
 using System.Diagnostics;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -102,7 +103,16 @@ public sealed partial class InstalingBotCamoufox : IAsyncDisposable
     {
         await GoToLoginAsync();
 
-        await _page.Locator("button[class='fc-button fc-cta-do-not-consent fc-secondary-button']").ClickAsync(); //Dismiss cookie consent
+#pragma warning disable RCS1075 // Avoid empty catch clause that catches System.Exception
+        try
+        {
+            await _page.Locator("button[class='fc-button fc-cta-do-not-consent fc-secondary-button']").ClickAsync(new() { Timeout = 3000 }); //Dismiss cookie consent
+        }
+        catch (Exception)
+        {
+            //Cookie consent not found, ignore
+        }
+#pragma warning restore RCS1075 // Avoid empty catch clause that catches System.Exception
 
         await _page.Locator("input[id='log_email']").FillAsync(_config.Login); //Fill login input
 
@@ -110,42 +120,44 @@ public sealed partial class InstalingBotCamoufox : IAsyncDisposable
 
         await _page.Locator("button[type=submit]").ClickAsync(); //Click submit button
     }
-    public async IAsyncEnumerable<byte> StartLessonAsync()
+    public async IAsyncEnumerable<LessonStatus> StartLessonAsync()
     {
         await GoToLoginAsync();
 
         await _page.Locator("a[class='btn btn-instaling btn-start-session']").ClickAsync(); //Click start session
+
+        LessonStatus startStatus = LessonStatus.None;
 
         //Confirm starting/continuing session
 
 #pragma warning disable RCS1075
         try
         {
-            await _page.Locator("div#start_session_button button").ClickAsync(new() { Timeout = 5000 });
+            await _page.Locator("div#start_session_button button").ClickAsync(new() { Timeout = 3000 });
+            startStatus = LessonStatus.Start;
         }
         catch (Exception)
         {
-            //This or the next will throw
+            try
+            {
+                await _page.Locator("div#continue_session_button .btn-start-session").ClickAsync(new() { Timeout = 3000 });
+                startStatus = LessonStatus.Continue;
+            }
+            catch (Exception)
+            {
+                //Cannot start or continue session
+            }
         }
 
-        try
-        {
-            await _page.Locator("div#continue_session_button .btn-start-session").ClickAsync(new() { Timeout = 5000 });
-        }
-        catch (Exception)
-        {
-            //This or the previous will throw
-        }
+        yield return startStatus;
+
 #pragma warning restore RCS1075 // Avoid empty catch clause that catches System.Exception
-
-        byte wordCount = 0;
 
         while (true)
         {
             LoopResults info = await LessonLoop();
 
-            if (info.HasFlag(LoopResults.Success))
-                yield return ++wordCount;
+            yield return info.HasFlag(LoopResults.Success) ? LessonStatus.Success : LessonStatus.Failure;
 
             if (!info.HasFlag(LoopResults.Next))
                 break;
@@ -153,9 +165,21 @@ public sealed partial class InstalingBotCamoufox : IAsyncDisposable
     }
     private async Task<LoopResults> LessonLoop()
     {
+        LoopResults result = LoopResults.Next;
+
         try
         {
-            await Task.Delay(100);
+            await Task.Delay(300);
+
+            try
+            {
+                await _page.Locator("button#know_new").ClickAsync(new() { Timeout = 2000 });
+            }
+            catch (Exception)
+            {
+                result = LoopResults.None;
+            }
+
             string word = await _page.Locator("div[id='question_translation']").InnerTextAsync();
             string example = await _page.Locator("div[id='question_usage']").InnerTextAsync();
 
@@ -163,18 +187,16 @@ public sealed partial class InstalingBotCamoufox : IAsyncDisposable
 
             Translation? translation = await _db.GetAsync(word, example);
 
-            LoopResults result = LoopResults.None;
-
             if (translation is not null)
             {
                 await _page.Locator("input[id='answer']").PressSequentiallyAsync(translation.Translated); //Type answer
-                await _page.Locator("div#check button").ClickAsync(new() { Delay = 100, Timeout = 5000 }); //Submit answer
+                await _page.Locator("div#check button").ClickAsync(new() { Timeout = 3000 }); //Submit answer
 
                 result |= LoopResults.Success;
             }
             else
             {
-                await _page.Locator("div#check button").ClickAsync(new() { Delay = 100 }); //Check answer
+                await _page.Locator("div#check button").ClickAsync(); //Check answer
 
                 await Task.Delay(100);
 
@@ -183,17 +205,18 @@ public sealed partial class InstalingBotCamoufox : IAsyncDisposable
                 await _db.AddAsync(new(word, example, translated));
             }
 
-            await _page.Locator("div#nextword button").ClickAsync(new() { Delay = 100 }); //Go to next question
+            await _page.Locator("div#nextword button").ClickAsync(); //Go to next question
 
             await Task.Delay(100);
 
-            result |= await _page.Locator("div#check button").IsEnabledAsync() ? LoopResults.Next : LoopResults.None;
+            if (await _page.Locator("div#check button").IsEnabledAsync())
+                result |= LoopResults.Next;
 
             return result;
         }
         catch (Exception)
         {
-            return LoopResults.None;
+            return result;
         }
     }
     public async ValueTask DisposeAsync()

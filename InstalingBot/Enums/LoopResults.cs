@@ -1,4 +1,4 @@
-﻿namespace InstalingBot;
+﻿namespace InstalingBot.Enums;
 
 [Flags] public enum LoopResults : byte
 {
